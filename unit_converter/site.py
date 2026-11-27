@@ -1,4 +1,5 @@
 import math
+import sqlite3
 import sys
 
 try:
@@ -13,6 +14,9 @@ except ImportError:
         "Для запуска нужен PyQt6. Установите его вручную в виртуальном окружении: "
         "python -m pip install -r requirements.txt"
     )
+
+from history_db import HistoryDB
+
 
 UNITS = {
     "Длина": {"мм": 0.001, "см": 0.01, "м": 1, "км": 1000, "дюйм": 0.0254, "фут": 0.3048},
@@ -102,6 +106,14 @@ class Converter(QMainWindow):
         self.clear_btn.clicked.connect(self.clear_history)
         self.update_units(self.category.currentText())
 
+        self.db = HistoryDB()
+        for entry in self.db.load():
+            self.history.addItem(self.history_text(*entry))
+
+    @staticmethod
+    def history_text(category, value, src, dst, digits, result):
+        return f"{category}: {value:g} {src} = {result:.{digits}f} {dst}"
+
     def update_units(self, category):
         units = list(UNITS[category])
         for box in (self.src, self.dst):
@@ -140,9 +152,15 @@ class Converter(QMainWindow):
             QMessageBox.warning(self, "Ошибка ввода", "Результат слишком велик. Введите меньшее число.")
             return
         digits = self.precision.value()
+        try:
+            self.db.add(category, value, src, dst, digits, result)
+        except sqlite3.Error as error:
+            QMessageBox.warning(self, "Ошибка базы данных", f"Не удалось сохранить перевод.\n{error}")
+            return
+
         answer = f"{result:.{digits}f} {dst}"
         self.result_label.setText(f"Результат: {answer}")
-        self.history.insertItem(0, f"{value:g} {src} = {answer}")
+        self.history.insertItem(0, self.history_text(category, value, src, dst, digits, result))
 
     def clear_history(self):
         if self.history.count() == 0:
@@ -153,11 +171,20 @@ class Converter(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:
+            try:
+                self.db.clear()
+            except sqlite3.Error as error:
+                QMessageBox.warning(self, "Ошибка базы данных", f"Не удалось очистить историю.\n{error}")
+                return
             self.history.clear()
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    window = Converter()
+    try:
+        window = Converter()
+    except sqlite3.Error as error:
+        QMessageBox.critical(None, "Ошибка базы данных", f"Не удалось открыть историю.\n{error}")
+        sys.exit(1)
     window.show()
     sys.exit(app.exec())
